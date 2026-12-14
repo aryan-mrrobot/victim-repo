@@ -1,0 +1,28 @@
+name: oidc-revocation
+on: workflow_dispatch
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const API='https://api.mergify.com/v1';
+            const EP=`${API}/ci/mergify-sectest-org-b/repositories/victim-repo/known-tests`;
+            const tok = await core.getIDToken('https://api.mergify.com');
+            const ex = await fetch(`${API}/ci/oidc/exchange`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id_token:tok})});
+            const mt = JSON.parse(await ex.text()).token;
+            const H={'Authorization':`Bearer ${mt}`};
+            const check = async (label) => {
+              const r = await fetch(EP,{headers:H});
+              console.log(`REV ${label} -> HTTP ${r.status}`);
+            };
+            await check('t0-before-revocation');
+            console.log('REV sleeping 100s while operator deletes the trust policy');
+            await new Promise(r=>setTimeout(r,100000));
+            await check('t1-after-policy-deleted');
+            await new Promise(r=>setTimeout(r,40000));
+            await check('t2-after-140s');
